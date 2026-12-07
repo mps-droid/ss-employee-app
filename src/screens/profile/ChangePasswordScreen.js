@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { apiPost } from '../../api/client';
+import { api } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
-import { Button, Header, Screen, TextField } from '../../components';
+import { replaceToken } from '../../api/session';
+import { AppText, Button, Header, Screen, TextField } from '../../components';
 import { space } from '../../theme';
 import { errorMessage, notify } from '../../utils/feedback';
+import { PASSWORD_HINT, passwordProblem } from '../../utils/validation';
 
+/**
+ * Changing the password signs out every other phone. This one gets a new token in the
+ * answer and keeps it, so it stays signed in.
+ */
 export default function ChangePasswordScreen({ navigation }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -18,10 +24,10 @@ export default function ChangePasswordScreen({ navigation }) {
     if (!current) {
       found.current = 'Enter your current password.';
     }
-    if (!next) {
-      found.next = 'Choose a new password.';
-    }
-    if (next && confirm !== next) {
+    const problem = passwordProblem(next);
+    if (problem) {
+      found.next = problem;
+    } else if (confirm !== next) {
       found.confirm = 'The new passwords do not match.';
     }
     setErrors(found);
@@ -30,15 +36,13 @@ export default function ChangePasswordScreen({ navigation }) {
     }
     setSaving(true);
     try {
-      const response = await apiPost(endpoints.changePassword, {
+      const { data } = await api.post(endpoints.changePassword, {
         old_password: current,
         new_password: next,
         confirm_password: confirm,
       });
-      if (response.data?.success === false) {
-        throw new Error(response.data?.message);
-      }
-      notify.success('Password changed');
+      await replaceToken(data || {});
+      notify.success('Password changed', 'Other phones have been signed out.');
       navigation.goBack();
     } catch (e) {
       notify.error(
@@ -81,6 +85,7 @@ export default function ChangePasswordScreen({ navigation }) {
             clear('next');
           }}
           error={errors.next}
+          hint={PASSWORD_HINT}
           secure
           autoCapitalize="none"
           autoComplete="new-password"
@@ -98,6 +103,9 @@ export default function ChangePasswordScreen({ navigation }) {
           autoCapitalize="none"
           textContentType="newPassword"
         />
+        <AppText variant="small">
+          Changing your password signs you out on every other phone.
+        </AppText>
       </View>
     </Screen>
   );

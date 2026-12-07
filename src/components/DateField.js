@@ -1,25 +1,31 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
-import { CalendarDays } from './icons';
+import { CalendarDays, X } from './icons';
 import { colors, radius, space } from '../theme';
-import { formatDate } from '../utils/date';
+import { formatDate, formatDateTime } from '../utils/date';
 import AppText from './AppText';
+import IconButton from './IconButton';
 
 /**
- * A labelled field that opens the date picker; the whole field is the tap target.
+ * A labelled field that opens the date picker (or, with mode="datetime", the date and time
+ * picker); the whole field is the tap target. Dates read MM/DD/YYYY; a date and time reads
+ * in Eastern time, like every time the app shows. With `onClear`, a set date can be cleared.
  */
 export default function DateField({
   label,
   value,
   onChange,
+  onClear,
   minimumDate,
   maximumDate,
-  format = 'DD MMM YYYY',
+  mode = 'date',
+  placeholder,
+  error,
   style,
 }) {
   const [open, setOpen] = useState(false);
-  const text = formatDate(value, format);
+  const text = mode === 'datetime' ? formatDateTime(value) : formatDate(value);
 
   return (
     <View style={[styles.field, style]}>
@@ -30,16 +36,39 @@ export default function DateField({
           text || 'not set'
         }. Change date`}
         onPress={() => setOpen(true)}
-        style={({ pressed }) => [styles.box, pressed && styles.pressed]}
+        style={({ pressed }) => [
+          styles.box,
+          !!error && styles.boxError,
+          pressed && styles.pressed,
+        ]}
       >
-        <AppText variant="bodyStrong" style={styles.value}>
-          {text || 'Choose a date'}
+        <AppText
+          variant="bodyStrong"
+          color={text ? undefined : colors.placeholder}
+          style={styles.value}
+        >
+          {text ||
+            placeholder ||
+            (mode === 'datetime' ? 'Choose a time' : 'Choose a date')}
         </AppText>
-        <CalendarDays size={20} color={colors.mutedForeground} />
+        {onClear && value ? (
+          <IconButton
+            icon={X}
+            label={`Clear ${label || 'date'}`}
+            onPress={onClear}
+          />
+        ) : (
+          <CalendarDays size={20} color={colors.mutedForeground} />
+        )}
       </Pressable>
+      {error ? (
+        <AppText variant="small" color={colors.destructive}>
+          {error}
+        </AppText>
+      ) : null}
       <DateTimePickerModal
         isVisible={open}
-        mode="date"
+        mode={mode}
         date={value || new Date()}
         minimumDate={minimumDate}
         maximumDate={maximumDate}
@@ -67,6 +96,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.card,
   },
+  boxError: { borderColor: colors.destructive },
   pressed: { backgroundColor: colors.surface },
   value: { flex: 1 },
 });

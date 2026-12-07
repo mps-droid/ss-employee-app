@@ -9,7 +9,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { MessagesSquare, Users } from '../../components/icons';
-import { apiGet, extractList, isEmptyListError } from '../../api/client';
+import { api, readItems } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
 import {
   AppText,
@@ -19,8 +19,17 @@ import {
   TAB_EDGES,
 } from '../../components';
 import { colors, layout, radius, space } from '../../theme';
-import { formatTime } from '../../utils/date';
+import { formatClock, formatDate, todayInEastern } from '../../utils/date';
 import { errorMessage } from '../../utils/feedback';
+
+// Today's messages show their time; older ones their date.
+const lastWhen = value => {
+  const date = formatDate(value);
+  const [month, day, year] = date.split('/');
+  return `${year}-${month}-${day}` === todayInEastern()
+    ? formatClock(value)
+    : date;
+};
 
 export default function ChatListScreen({ navigation }) {
   const [groups, setGroups] = useState([]);
@@ -30,14 +39,11 @@ export default function ChatListScreen({ navigation }) {
 
   const load = useCallback(async () => {
     try {
-      const response = await apiGet(endpoints.chatGroups);
-      setGroups(extractList(response.data?.data));
+      const { data } = await api.get(endpoints.groups);
+      setGroups(readItems(data));
       setError('');
     } catch (e) {
-      if (isEmptyListError(e)) {
-        setGroups([]);
-        setError('');
-      } else {
+      if (!e?.sessionEnded) {
         setError(errorMessage(e, 'Could not load your group chats.'));
       }
     } finally {
@@ -67,7 +73,10 @@ export default function ChatListScreen({ navigation }) {
         title="Couldn’t load chats"
         message={error}
         actionLabel="Try again"
-        onAction={load}
+        onAction={() => {
+          setLoading(true);
+          load();
+        }}
       />
     );
   } else {
@@ -75,7 +84,7 @@ export default function ChatListScreen({ navigation }) {
       <EmptyState
         icon={MessagesSquare}
         title="No group chats yet"
-        message="Groups your supervisor adds you to appear here."
+        message="Each visit has a group chat, and the office can add you to teams."
       />
     );
   }
@@ -84,9 +93,7 @@ export default function ChatListScreen({ navigation }) {
     <SafeAreaView edges={TAB_EDGES} style={styles.screen}>
       <FlatList
         data={loading ? [] : groups}
-        keyExtractor={(item, index) =>
-          String(item?.groupId ?? item?.id ?? index)
-        }
+        keyExtractor={(item, index) => String(item?.id ?? index)}
         ListHeaderComponent={
           <ScreenTitle
             eyebrow="Chat"
@@ -105,15 +112,18 @@ export default function ChatListScreen({ navigation }) {
           />
         }
         renderItem={({ item, index }) => {
-          const lastAt = item?.last_message_time || item?.lastMessageTime;
+          const lastAt = item?.last_message_time;
+          const unread = Number(item?.unread_count) || 0;
           return (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Open ${item?.name} chat`}
+              accessibilityLabel={`Open ${item?.name || 'group'} chat${
+                unread ? `, ${unread} unread` : ''
+              }`}
               onPress={() =>
-                navigation.navigate('ChatDetail', {
-                  groupId: item?.groupId ?? item?.id,
-                  groupName: item?.name,
+                navigation.navigate('ChatThread', {
+                  groupId: item?.id,
+                  title: item?.name,
                 })
               }
               style={({ pressed }) => [
@@ -130,14 +140,25 @@ export default function ChatListScreen({ navigation }) {
                   {item?.name || 'Group'}
                 </AppText>
                 <AppText variant="small" numberOfLines={1}>
-                  {item?.last_message ||
-                    item?.displayMessage ||
-                    'No messages yet'}
+                  {item?.last_message
+                    ? `${
+                        item.last_message_by ? `${item.last_message_by}: ` : ''
+                      }${item.last_message}`
+                    : 'No messages yet'}
                 </AppText>
               </View>
-              {lastAt ? (
-                <AppText variant="caption">{formatTime(lastAt)}</AppText>
-              ) : null}
+              <View style={styles.meta}>
+                {lastAt ? (
+                  <AppText variant="caption">{lastWhen(lastAt)}</AppText>
+                ) : null}
+                {unread ? (
+                  <View style={styles.badge}>
+                    <AppText variant="caption" color={colors.primaryForeground}>
+                      {unread > 99 ? '99+' : unread}
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
             </Pressable>
           );
         }}
@@ -173,4 +194,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   text: { flex: 1, gap: 2 },
+  meta: { alignItems: 'flex-end', gap: 4 },
+  badge: {
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
+  },
 });

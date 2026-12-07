@@ -1,37 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CommonActions } from '@react-navigation/native';
 import images from '../../assets/images';
-import { apiPost, persistSession, toRoleId } from '../../api/client';
-import { endpoints } from '../../api/endpoints';
+import { signIn } from '../../api/account';
 import { AppText, Button, Eyebrow, Screen, TextField } from '../../components';
-import { colors, space } from '../../theme';
+import { space } from '../../theme';
 import { errorMessage, notify } from '../../utils/feedback';
-import RolePicker from './RolePicker';
 
-// Remembered between logins so staff don't pick their role every time.
-const LAST_ROLE_KEY = 'lastRoleId';
-
+// The server knows each employee's roles, so there is nothing to pick before signing in.
 export default function LoginScreen({ navigation }) {
-  const [roleId, setRoleId] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const passwordRef = useRef(null);
 
-  useEffect(() => {
-    AsyncStorage.getItem(LAST_ROLE_KEY)
-      .then(saved => saved && setRoleId(saved))
-      .catch(() => {});
-  }, []);
-
   const validate = () => {
     const next = {};
-    if (!roleId) {
-      next.role = 'Choose your role.';
-    }
     if (!email.trim()) {
       next.email = 'Enter your email.';
     }
@@ -48,36 +33,7 @@ export default function LoginScreen({ navigation }) {
     }
     setLoading(true);
     try {
-      const trimmedEmail = email.trim();
-      const response = await apiPost(
-        endpoints.login,
-        { email: trimmedEmail, password },
-        { auth: false, headers: { role_id: String(toRoleId(roleId)) } },
-      );
-      const json = response?.data || {};
-      const user = json?.data && typeof json.data === 'object' ? json.data : {};
-      const token = user?.tokens?.access?.token;
-
-      if (json?.success === false || !token) {
-        notify.error(
-          json?.message || 'Login failed. Check your details and try again.',
-        );
-        return;
-      }
-
-      await persistSession({
-        token,
-        expires: user?.tokens?.access?.expires,
-        // The server's role wins over the one picked on this screen.
-        roleId: user?.role_id ?? roleId,
-        userId: user?.id,
-        userName:
-          user?.name ||
-          user?.user_profile?.name ||
-          user?.user_name ||
-          trimmedEmail,
-      });
-      await AsyncStorage.setItem(LAST_ROLE_KEY, String(roleId));
+      await signIn({ email: email.trim(), password });
       navigation.dispatch(
         CommonActions.reset({ index: 0, routes: [{ name: 'Tabs' }] }),
       );
@@ -103,29 +59,11 @@ export default function LoginScreen({ navigation }) {
           Log in
         </AppText>
         <AppText variant="body">
-          Use the work email and password your supervisor set up for you.
+          Use the work email and password the office set up for you.
         </AppText>
       </View>
 
       <View style={styles.form}>
-        <View>
-          <RolePicker
-            value={roleId}
-            onChange={id => {
-              setRoleId(id);
-              setErrors(e => ({ ...e, role: undefined }));
-            }}
-          />
-          {errors.role ? (
-            <AppText
-              variant="caption"
-              color={colors.destructive}
-              style={styles.roleError}
-            >
-              {errors.role}
-            </AppText>
-          ) : null}
-        </View>
         <TextField
           label="Email"
           value={email}
@@ -188,6 +126,5 @@ const styles = StyleSheet.create({
   },
   intro: { gap: space.xs },
   form: { gap: space.lg },
-  roleError: { marginTop: space.xs },
   actions: { gap: space.xs },
 });

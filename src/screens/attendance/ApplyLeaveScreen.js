@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Send } from '../../components/icons';
-import { apiPost } from '../../api/client';
+import { api } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
 import {
   AppText,
@@ -12,11 +12,11 @@ import {
   TextField,
 } from '../../components';
 import { space } from '../../theme';
-import { dayjs, toApiDate } from '../../utils/date';
+import { startOfToday, toApiDate } from '../../utils/date';
 import { errorMessage, notify } from '../../utils/feedback';
 
 export default function ApplyLeaveScreen({ navigation }) {
-  const today = dayjs().startOf('day').toDate();
+  const [today] = useState(startOfToday);
   const [start, setStart] = useState(today);
   const [end, setEnd] = useState(today);
   const [reason, setReason] = useState('');
@@ -26,31 +26,34 @@ export default function ApplyLeaveScreen({ navigation }) {
   // The last day can never fall before the first day.
   const changeStart = date => {
     setStart(date);
-    if (dayjs(date).isAfter(end, 'day')) {
+    if (date > end) {
       setEnd(date);
     }
   };
 
-  const days = dayjs(end).diff(dayjs(start), 'day') + 1;
+  // Whole days from the first to the last, both counted (noon avoids daylight-saving hours).
+  const noon = date =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
+  const days = Math.round((noon(end) - noon(start)) / 86400000) + 1;
 
   const send = async () => {
     if (sending) {
       return;
     }
     if (!reason.trim()) {
-      setError('Tell your supervisor why you need the leave.');
+      setError('Tell the office why you need the leave.');
       return;
     }
     setSending(true);
     try {
-      await apiPost(endpoints.applyLeave, {
+      await api.post(endpoints.leaveRequests, {
         leave_reason: reason.trim(),
         start_date: toApiDate(start),
         end_date: toApiDate(end),
       });
       notify.success(
         'Leave request sent',
-        'You’ll see its status under Leaves.',
+        'You’ll see its status under Leave.',
       );
       navigation.goBack();
     } catch (e) {

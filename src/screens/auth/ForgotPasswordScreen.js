@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { apiPost } from '../../api/client';
+import { api } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
 import {
   AppText,
@@ -12,38 +12,53 @@ import {
 } from '../../components';
 import { space } from '../../theme';
 import { errorMessage, notify } from '../../utils/feedback';
+import { PASSWORD_HINT, passwordProblem } from '../../utils/validation';
 
-const OTP_TYPE = 'forgot_password';
+const TYPE = 'forgot_password';
+
+const STEPS = {
+  email: {
+    eyebrow: 'Step 1 of 3',
+    title: 'Get a reset code',
+  },
+  code: {
+    eyebrow: 'Step 2 of 3',
+    title: 'Enter the code',
+  },
+  password: {
+    eyebrow: 'Step 3 of 3',
+    title: 'Choose a new password',
+  },
+};
 
 /**
- * Two steps: send a code to the email, then enter the code with a new password.
- * The final request's field names are not confirmed by the backend developer yet.
+ * The server emails a 4-digit code that works for 5 minutes. Checking the code returns a
+ * reset token, which goes with the new password; the token lasts 30 minutes.
  */
 export default function ForgotPasswordScreen({ navigation, route }) {
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState(route.params?.email || '');
   const [code, setCode] = useState('');
+  const [token, setToken] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
+  const trimmedEmail = email.trim();
+
   const sendCode = async () => {
-    const trimmed = email.trim();
-    if (!trimmed) {
+    if (!trimmedEmail) {
       setErrors({ email: 'Enter the email you log in with.' });
       return;
     }
     setErrors({});
     setLoading(true);
     try {
-      await apiPost(
-        endpoints.sendOtp,
-        { email: trimmed, type: OTP_TYPE },
-        { auth: false },
-      );
-      notify.success('Code sent', `Check ${trimmed} for your reset code.`);
-      setStep('reset');
+      await api.post(endpoints.sendCode, { email: trimmedEmail, type: TYPE });
+      notify.success('Code sent', `Check ${trimmedEmail} for your code.`);
+      setCode('');
+      setStep('code');
     } catch (error) {
       notify.error(errorMessage(error, 'Could not send the code. Try again.'));
     } finally {
@@ -51,15 +66,40 @@ export default function ForgotPasswordScreen({ navigation, route }) {
     }
   };
 
+  const verifyCode = async () => {
+    if (!/^\d{4}$/.test(code.trim())) {
+      setErrors({ code: 'Enter the 4-digit code from the email.' });
+      return;
+    }
+    setErrors({});
+    setLoading(true);
+    try {
+      const { data } = await api.post(endpoints.verifyCode, {
+        email: trimmedEmail,
+        otp: code.trim(),
+        type: TYPE,
+      });
+      if (!data?.token) {
+        throw Object.assign(new Error('That code did not work. Try again.'), {
+          isApiError: true,
+        });
+      }
+      setToken(data.token);
+      setStep('password');
+    } catch (error) {
+      notify.error(errorMessage(error, 'Could not check the code. Try again.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const resetPassword = async () => {
     const next = {};
-    if (!code.trim()) {
-      next.code = 'Enter the code from the email.';
+    const problem = passwordProblem(password);
+    if (problem) {
+      next.password = problem;
     }
-    if (!password) {
-      next.password = 'Choose a new password.';
-    }
-    if (password && confirmPassword !== password) {
+    if (!problem && confirmPassword !== password) {
       next.confirmPassword = 'The passwords do not match.';
     }
     setErrors(next);
@@ -68,22 +108,12 @@ export default function ForgotPasswordScreen({ navigation, route }) {
     }
     setLoading(true);
     try {
-      const trimmed = email.trim();
-      await apiPost(
-        endpoints.verifyOtp,
-        { email: trimmed, otp: code.trim(), type: OTP_TYPE },
-        { auth: false },
-      );
-      await apiPost(
-        endpoints.forgotPassword,
-        {
-          email: trimmed,
-          otp: code.trim(),
-          new_password: password,
-          confirm_password: confirmPassword,
-        },
-        { auth: false },
-      );
+      await api.post(endpoints.forgotPassword, {
+        email: trimmedEmail,
+        password,
+        confirm_password: confirmPassword,
+        token,
+      });
       notify.success('Password changed', 'Log in with your new password.');
       navigation.goBack();
     } catch (error) {
@@ -95,40 +125,44 @@ export default function ForgotPasswordScreen({ navigation, route }) {
     }
   };
 
+  const footers = {
+    email: <Button title="Send code" onPress={sendCode} loading={loading} />,
+    code: (
+      <>
+        <Button title="Check code" onPress={verifyCode} loading={loading} />
+        <Button
+          title="Send a new code"
+          variant="ghost"
+          onPress={sendCode}
+          disabled={loading}
+        />
+      </>
+    ),
+    password: (
+      <Button
+        title="Save new password"
+        onPress={resetPassword}
+        loading={loading}
+      />
+    ),
+  };
+
+  const intro = {
+    email: 'We’ll email you a code to reset your password.',
+    code: `Enter the 4-digit code we sent to ${trimmedEmail}. It works for 5 minutes.`,
+    password: PASSWORD_HINT,
+  };
+
   return (
     <Screen
       keyboard
       header={<Header title="Reset password" />}
-      footer={
-        step === 'email' ? (
-          <Button title="Send code" onPress={sendCode} loading={loading} />
-        ) : (
-          <>
-            <Button
-              title="Reset password"
-              onPress={resetPassword}
-              loading={loading}
-            />
-            <Button
-              title="Send a new code"
-              variant="ghost"
-              onPress={sendCode}
-              disabled={loading}
-            />
-          </>
-        )
-      }
+      footer={footers[step]}
     >
       <View style={styles.intro}>
-        <Eyebrow>{step === 'email' ? 'Step 1 of 2' : 'Step 2 of 2'}</Eyebrow>
-        <AppText variant="title">
-          {step === 'email' ? 'Get a reset code' : 'Choose a new password'}
-        </AppText>
-        <AppText variant="body">
-          {step === 'email'
-            ? 'We’ll email you a code to reset your password.'
-            : `Enter the code we sent to ${email.trim()}.`}
-        </AppText>
+        <Eyebrow>{STEPS[step].eyebrow}</Eyebrow>
+        <AppText variant="title">{STEPS[step].title}</AppText>
+        <AppText variant="body">{intro[step]}</AppText>
       </View>
 
       <View style={styles.form}>
@@ -146,18 +180,24 @@ export default function ForgotPasswordScreen({ navigation, route }) {
             returnKeyType="send"
             onSubmitEditing={sendCode}
           />
-        ) : (
+        ) : null}
+        {step === 'code' ? (
+          <TextField
+            label="Code"
+            value={code}
+            onChangeText={value => setCode(value.replace(/\D/g, ''))}
+            error={errors.code}
+            placeholder="4-digit code"
+            keyboardType="number-pad"
+            maxLength={4}
+            autoComplete="one-time-code"
+            textContentType="oneTimeCode"
+            returnKeyType="done"
+            onSubmitEditing={verifyCode}
+          />
+        ) : null}
+        {step === 'password' ? (
           <>
-            <TextField
-              label="Code"
-              value={code}
-              onChangeText={setCode}
-              error={errors.code}
-              placeholder="6-digit code"
-              keyboardType="number-pad"
-              autoComplete="one-time-code"
-              textContentType="oneTimeCode"
-            />
             <TextField
               label="New password"
               value={password}
@@ -178,7 +218,7 @@ export default function ForgotPasswordScreen({ navigation, route }) {
               textContentType="newPassword"
             />
           </>
-        )}
+        ) : null}
       </View>
     </Screen>
   );

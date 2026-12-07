@@ -1,14 +1,15 @@
-import React, { useCallback, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { SwipeListView } from 'react-native-swipe-list-view';
 import { BellOff, Check, CheckCheck } from '../../components/icons';
-import {
-  apiGet,
-  apiPost,
-  extractList,
-  isEmptyListError,
-} from '../../api/client';
+import { api, readPage } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
 import {
   AppText,
@@ -19,7 +20,8 @@ import {
   Screen,
 } from '../../components';
 import { colors, radius, space } from '../../theme';
-import { formatDate } from '../../utils/date';
+import usePaged from '../../hooks/usePaged';
+import { formatDateTime } from '../../utils/date';
 import { errorMessage, notify } from '../../utils/feedback';
 
 const ACTION_WIDTH = 96;
@@ -29,37 +31,22 @@ const ACTION_WIDTH = 96;
  * to mark it read, or use the header button to mark them all.
  */
 export default function NotificationsScreen() {
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    try {
-      const response = await apiGet(endpoints.notifications);
-      setItems(extractList(response.data?.data?.notifications));
-      setError('');
-    } catch (e) {
-      if (isEmptyListError(e)) {
-        setItems([]);
-        setError('');
-      } else {
-        setError(errorMessage(e, 'Could not load notifications.'));
-      }
-    } finally {
-      setLoading(false);
-    }
+  const fetchPage = useCallback(async page => {
+    const { data } = await api.get(endpoints.notifications, {
+      page,
+      limit: 20,
+    });
+    return readPage(data);
   }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load]),
-  );
+  const list = usePaged(fetchPage, {
+    fallback: 'Could not load notifications.',
+  });
+  const { items, setItems, loading, error } = list;
 
   const markRead = async id => {
     try {
-      await apiPost(endpoints.markNotificationRead, { notification_id: id });
-      setItems(list => list.filter(item => item?.id !== id));
+      await api.post(endpoints.readNotification(id), {});
+      setItems(current => current.filter(item => item?.id !== id));
     } catch (e) {
       notify.error(errorMessage(e, 'Could not mark it as read.'));
     }
@@ -72,7 +59,7 @@ export default function NotificationsScreen() {
         text: 'Mark all read',
         onPress: async () => {
           try {
-            await apiPost(endpoints.markAllNotificationsRead);
+            await api.post(endpoints.readAllNotifications, {});
             setItems([]);
             notify.success('All notifications marked as read');
           } catch (e) {
@@ -92,7 +79,7 @@ export default function NotificationsScreen() {
         title="Couldn’t load notifications"
         message={error}
         actionLabel="Try again"
-        onAction={load}
+        onAction={list.retry}
       />
     );
   } else if (!items.length) {
@@ -100,7 +87,7 @@ export default function NotificationsScreen() {
       <EmptyState
         icon={BellOff}
         title="You’re all caught up"
-        message="New notifications about jobs and leave appear here."
+        message="News about your visits, supplies and leave appears here."
       />
     );
   } else {
@@ -111,11 +98,29 @@ export default function NotificationsScreen() {
         contentContainerStyle={styles.list}
         disableRightSwipe
         rightOpenValue={-ACTION_WIDTH}
+        onEndReached={list.loadMore}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={
+          list.loadingMore ? (
+            <ActivityIndicator color={colors.foreground} style={styles.more} />
+          ) : null
+        }
+        refreshControl={
+          <RefreshControl
+            refreshing={list.refreshing}
+            onRefresh={list.refresh}
+            tintColor={colors.foreground}
+            colors={[colors.foreground]}
+          />
+        }
         renderItem={({ item }) => (
           <View style={styles.item}>
-            <AppText variant="body">{item?.notification}</AppText>
+            {item?.title ? (
+              <AppText variant="bodyStrong">{item.title}</AppText>
+            ) : null}
+            {item?.body ? <AppText variant="body">{item.body}</AppText> : null}
             <AppText variant="caption">
-              {formatDate(item?.created_at, 'D MMM YYYY · h:mm A')}
+              {formatDateTime(item?.created_at)}
             </AppText>
           </View>
         )}
@@ -179,6 +184,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     overflow: 'hidden',
   },
+  more: { paddingVertical: space.lg },
   action: {
     width: ACTION_WIDTH,
     alignItems: 'center',

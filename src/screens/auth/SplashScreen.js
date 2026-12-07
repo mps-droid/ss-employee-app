@@ -1,26 +1,22 @@
 import React, { useEffect } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import images from '../../assets/images';
-import {
-  clearSessionStorage,
-  getSession,
-  isTokenExpired,
-} from '../../api/client';
+import { refreshProfile } from '../../api/account';
+import { restoreSession } from '../../api/session';
 import { colors } from '../../theme';
 import { logError } from '../../utils/feedback';
 
-// Shows the logo while the saved session is checked, then moves on straight away.
+// Shows the logo while the saved sign-in is read, then moves on straight away.
 export default function SplashScreen({ navigation }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
       let next = 'Login';
       try {
-        const { token, tokenExpires } = await getSession();
-        if (token && !isTokenExpired(token, tokenExpires)) {
+        if (await restoreSession()) {
           next = 'Tabs';
-        } else if (token) {
-          await clearSessionStorage();
+          // Roles may have changed since the last start; the tabs follow when it answers.
+          refreshProfile().catch(error => logError('profile', error));
         }
       } catch (error) {
         logError('splash', error);

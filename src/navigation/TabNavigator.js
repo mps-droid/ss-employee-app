@@ -4,14 +4,17 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BriefcaseBusiness,
+  Building,
   CalendarCheck,
   MessagesSquare,
   UserRound,
 } from '../components/icons';
+import { useCapabilities } from '../hooks/useSession';
 import AttendanceScreen from '../screens/attendance/AttendanceScreen';
 import ChatListScreen from '../screens/chat/ChatListScreen';
-import MyWorkScreen from '../screens/jobs/MyWorkScreen';
+import ClientsScreen from '../screens/clients/ClientsScreen';
 import ProfileScreen from '../screens/profile/ProfileScreen';
+import VisitsScreen from '../screens/visits/VisitsScreen';
 import { colors, fonts, radius } from '../theme';
 
 const Tab = createBottomTabNavigator();
@@ -36,9 +39,15 @@ const tabIcon =
 const BAR_FIXED = 45;
 const LABEL_LINE = 14;
 
+/**
+ * The tabs follow the employee's roles: field roles (supervisor, QA technician, cleaners) get
+ * Visits and Attendance; BDMs and salespeople get Clients; everyone gets Chat and Profile.
+ * Someone holding both kinds of role gets every tab.
+ */
 export default function TabNavigator() {
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
+  const can = useCapabilities();
   const barHeight =
     Math.ceil(BAR_FIXED + LABEL_LINE * fontScale) + insets.bottom;
 
@@ -54,19 +63,27 @@ export default function TabNavigator() {
         tabBarItemStyle: styles.item,
       }}
     >
-      <Tab.Screen
-        name="My Work"
-        component={MyWorkScreen}
-        options={{ tabBarIcon: tabIcon(BriefcaseBusiness) }}
-      />
-      <Tab.Screen
-        name="My Attendance"
-        component={AttendanceScreen}
-        options={{
-          tabBarLabel: 'Attendance',
-          tabBarIcon: tabIcon(CalendarCheck),
-        }}
-      />
+      {can.fieldWork ? (
+        <>
+          <Tab.Screen
+            name="Visits"
+            component={VisitsScreen}
+            options={{ tabBarIcon: tabIcon(BriefcaseBusiness) }}
+          />
+          <Tab.Screen
+            name="Attendance"
+            component={AttendanceScreen}
+            options={{ tabBarIcon: tabIcon(CalendarCheck) }}
+          />
+        </>
+      ) : null}
+      {can.clientWork ? (
+        <Tab.Screen
+          name="Clients"
+          component={ClientsScreen}
+          options={{ tabBarIcon: tabIcon(Building) }}
+        />
+      ) : null}
       <Tab.Screen
         name="Chat"
         component={ChatListScreen}

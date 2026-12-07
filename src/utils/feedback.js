@@ -10,9 +10,12 @@ export const notify = {
   info: (text1, text2) => Toast.show({ type: 'info', text1, text2 }),
 };
 
-// The server's message when it sent one, otherwise our fallback.
-export const errorMessage = (error, fallback) =>
-  error?.response?.data?.message || error?.message || fallback;
+// The API client's errors carry a sentence for the user: the server's own message, or one
+// about the connection. Anything else (a bug) gets the fallback.
+export const errorMessage = (
+  error,
+  fallback = 'Something went wrong. Please try again.',
+) => (error?.isApiError && error.message) || fallback;
 
 // Development-only diagnostics. Release builds log nothing, so no personal data
 // reaches the device log.

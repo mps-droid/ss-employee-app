@@ -1,16 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, FlatList, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AppState,
+  FlatList,
+  RefreshControl,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import { CalendarDays, Clock, LogIn, LogOut } from '../../components/icons';
-import {
-  apiGet,
-  apiPost,
-  apiUpload,
-  extractList,
-  isEmptyListError,
-  isUnauthorizedError,
-} from '../../api/client';
+import { BriefcaseBusiness, CalendarDays, Clock } from '../../components/icons';
+import { api, readItems } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
 import {
   AppText,
@@ -18,337 +17,167 @@ import {
   Card,
   DateField,
   EmptyState,
+  ListRow,
   Loader,
   ScreenTitle,
   Section,
   StatusPill,
   TAB_EDGES,
 } from '../../components';
-import { colors, layout, space } from '../../theme';
+import { colors, layout, radius, space } from '../../theme';
 import {
-  dayjs,
-  formatDate,
-  formatTime,
-  formatWorkedTime,
-  nowApiDateTime,
+  addDays,
+  formatClock,
+  formatDay,
+  fromApiDate,
+  timestampMs,
   toApiDate,
+  todayInEastern,
 } from '../../utils/date';
-import { errorMessage, logError, notify } from '../../utils/feedback';
-import { choosePhotos, takePhoto, toUploadFile } from '../../utils/photos';
+import { errorMessage, logError } from '../../utils/feedback';
+import { EntryTimes } from '../visits/AttendancePanel';
+import { visitTitle } from '../visits/visitText';
 import ClockTimer from './ClockTimer';
-import {
-  clearSavedClockIn,
-  getCoordinates,
-  parseClockInMs,
-  readSavedClockIn,
-  saveClockIn,
-} from './clockIn';
 
-const attendanceDate = item =>
-  item?.clock_in_est || item?.clock_in || item?.created_at;
+const HISTORY_DAYS = 30;
 
-const clockRange = item => {
-  const start = formatTime(item?.clock_in_est || item?.clock_in);
-  if (!start) {
-    return 'Time not recorded';
-  }
-  const end = formatTime(item?.clock_out_est || item?.clock_out);
-  return `${start} – ${end || 'still clocked in'}`;
-};
-
+/**
+ * The employee's clock status (clocking in and out happens on each visit's page), their
+ * time entries for a range of days, and a way to their leave requests.
+ */
 export default function AttendanceScreen({ navigation }) {
-  const [clockInAt, setClockInAt] = useState(null);
-  const [clockedIn, setClockedIn] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [from, setFrom] = useState(() => dayjs().subtract(6, 'month').toDate());
-  const [to, setTo] = useState(() => new Date());
-  const [history, setHistory] = useState([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
-  const [historyError, setHistoryError] = useState('');
-  const inFlight = useRef(false);
+  const [status, setStatus] = useState(null);
+  const [from, setFrom] = useState(() =>
+    fromApiDate(addDays(todayInEastern(), -HISTORY_DAYS)),
+  );
+  const [to, setTo] = useState(() => fromApiDate(todayInEastern()));
+  const [entries, setEntries] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
 
-  const startTimer = useCallback(epoch => {
-    setClockInAt(epoch);
-    setClockedIn(true);
+  const loadStatus = useCallback(async () => {
+    try {
+      const { data } = await api.get(endpoints.clockStatus);
+      setStatus(data || { clocked_in: false });
+    } catch (e) {
+      logError('clock status', e);
+    }
   }, []);
 
-  const stopTimer = useCallback(async () => {
-    setClockInAt(null);
-    setClockedIn(false);
-    await clearSavedClockIn();
-  }, []);
-
-  // The saved clock-in shows straight away; the server's answer then confirms or clears it.
-  const loadClockInStatus = useCallback(async () => {
-    const saved = await readSavedClockIn().catch(() => null);
-    if (saved) {
-      startTimer(saved);
-    }
+  const loadHistory = useCallback(async () => {
     try {
-      const response = await apiGet(endpoints.clockInStatus);
-      const status = response.data?.data || {};
-      const isClockedIn = Boolean(status.isClockedIn ?? status.is_clocked_in);
-      if (response.data?.success && isClockedIn) {
-        const fromApi = parseClockInMs(
-          status.clock_in_time ||
-            status.clockInTime ||
-            status.clock_in ||
-            status.clockIn,
-        );
-        const epochs = [saved, fromApi].filter(
-          ms => Number.isFinite(ms) && ms <= Date.now() + 2000,
-        );
-        if (epochs.length) {
-          const epoch = Math.min(...epochs);
-          await saveClockIn(epoch);
-          startTimer(epoch);
-        } else {
-          setClockedIn(true);
-        }
-        return;
-      }
-      await stopTimer();
-    } catch (error) {
-      if (isUnauthorizedError(error)) {
-        await stopTimer();
-        return;
-      }
-      logError('clock-in status', error);
-    }
-  }, [startTimer, stopTimer]);
-
-  const loadHistory = useCallback(async (start, end) => {
-    setHistoryLoading(true);
-    try {
-      const response = await apiPost(endpoints.attendance, {
-        start_date: toApiDate(start),
-        end_date: toApiDate(end),
+      const { data } = await api.get(endpoints.attendance, {
+        start_date: toApiDate(from),
+        end_date: toApiDate(to),
       });
-      setHistory(extractList(response.data?.data));
-      setHistoryError('');
-    } catch (error) {
-      setHistory([]);
-      setHistoryError(
-        isEmptyListError(error)
-          ? ''
-          : errorMessage(error, 'Could not load your attendance.'),
-      );
+      setEntries(readItems(data));
+      setError('');
+    } catch (e) {
+      if (!e?.sessionEnded) {
+        setError(errorMessage(e, 'Could not load your attendance.'));
+      }
     } finally {
-      setHistoryLoading(false);
+      setLoading(false);
     }
-  }, []);
+  }, [from, to]);
 
   useFocusEffect(
     useCallback(() => {
-      loadClockInStatus();
-      loadHistory(from, to);
-    }, [loadClockInStatus, loadHistory, from, to]),
+      loadStatus();
+      loadHistory();
+    }, [loadStatus, loadHistory]),
   );
 
+  // Coming back to the app reads the status again: the server may have clocked you out.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
-        loadClockInStatus();
+        loadStatus();
       }
     });
     return () => subscription.remove();
-  }, [loadClockInStatus]);
+  }, [loadStatus]);
 
-  const hasAssignedTaskToday = async () => {
-    try {
-      const response = await apiGet(endpoints.todaysBookings);
-      const payload = response.data?.data;
-      const count = Number(payload?.count);
-      return (Number.isFinite(count) ? count : extractList(payload).length) > 0;
-    } catch (error) {
-      // "No bookings found" means no job today, which is not a failed check.
-      if (isEmptyListError(error)) {
-        return false;
-      }
-      throw error;
-    }
-  };
-
-  const submit = async (type, asset) => {
-    const isIn = type === 'in';
-    const image = toUploadFile(asset, 'attendance');
-    if (!image || inFlight.current) {
-      return;
-    }
-    inFlight.current = true;
-    setBusy(true);
-    try {
-      const timeKey = isIn ? 'clock_in_time' : 'clock_out_time';
-      const formData = new FormData();
-      formData.append(timeKey, nowApiDateTime());
-      formData.append('images', image);
-      const coords = await getCoordinates();
-      if (coords?.lat && coords?.lng) {
-        formData.append(isIn ? 'clock_in_lat' : 'clock_out_lat', coords.lat);
-        formData.append(isIn ? 'clock_in_lng' : 'clock_out_lng', coords.lng);
-      }
-      const response = await apiUpload(
-        isIn ? endpoints.clockIn : endpoints.clockOut,
-        formData,
-      );
-      if (response.data?.success === false) {
-        throw new Error(response.data?.message);
-      }
-      if (isIn) {
-        const epoch = Date.now();
-        await saveClockIn(epoch);
-        startTimer(epoch);
-      } else {
-        await stopTimer();
-      }
-      loadHistory(from, to);
-      notify.success(isIn ? 'You’re clocked in' : 'You’re clocked out');
-    } catch (error) {
-      if (isUnauthorizedError(error)) {
-        if (!isIn) {
-          await stopTimer();
-        }
-        return;
-      }
-      Alert.alert(
-        isIn ? 'Clock in failed' : 'Clock out failed',
-        errorMessage(error, 'Something went wrong. Please try again.'),
-      );
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
-  };
-
-  const pickPhoto = async (type, source) => {
-    try {
-      const [asset] =
-        source === 'camera' ? await takePhoto() : await choosePhotos();
-      if (asset) {
-        await submit(type, asset);
-      }
-    } catch (error) {
-      if (error?.code === 'camera_unavailable') {
-        Alert.alert(
-          'No camera available',
-          'Choose a photo from your library instead.',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Choose photo', onPress: () => pickPhoto(type, 'library') },
-          ],
-        );
-        return;
-      }
-      notify.error(errorMessage(error, 'Could not get a photo.'));
-    }
-  };
-
-  const startClock = async type => {
-    if (busy) {
-      return;
-    }
-    const isIn = type === 'in';
-    if (isIn) {
-      try {
-        if (!(await hasAssignedTaskToday())) {
-          Alert.alert(
-            'No job today',
-            'You can clock in on days you have a job assigned.',
-          );
-          return;
-        }
-      } catch (error) {
-        if (!isUnauthorizedError(error)) {
-          Alert.alert(
-            'Couldn’t check today’s jobs',
-            'Check your connection and try again.',
-          );
-        }
-        return;
-      }
-    }
-    Alert.alert(
-      isIn ? 'Clock in' : 'Clock out',
-      `Take a photo to ${isIn ? 'clock in' : 'clock out'}.`,
-      [
-        { text: 'Take photo', onPress: () => pickPhoto(type, 'camera') },
-        {
-          text: 'Choose from library',
-          onPress: () => pickPhoto(type, 'library'),
-        },
-        { text: 'Cancel', style: 'cancel' },
-      ],
-    );
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([loadStatus(), loadHistory()]);
+    setRefreshing(false);
   };
 
   const changeFrom = date => {
+    setLoading(true);
     setFrom(date);
-    if (dayjs(date).isAfter(to, 'day')) {
+    if (date > to) {
       setTo(date);
     }
   };
 
+  const changeTo = date => {
+    setLoading(true);
+    setTo(date);
+  };
+
+  const entry = status?.entry;
+  const since = timestampMs(entry?.clock_in_at);
+
   const header = (
     <View style={styles.header}>
-      <ScreenTitle
-        eyebrow={formatDate(new Date(), 'dddd D MMMM')}
-        title="My attendance"
-      />
+      <ScreenTitle eyebrow={formatDay(todayInEastern())} title="Attendance" />
 
       <Card elevated style={styles.statusCard}>
-        {clockedIn ? (
+        {status?.clocked_in ? (
           <>
-            <StatusPill label="Clocked in" tone="success" />
-            {clockInAt ? (
-              <>
-                <ClockTimer since={clockInAt} />
-                <AppText variant="small">
-                  Since {formatTime(clockInAt)} today
-                </AppText>
-              </>
-            ) : (
-              <AppText variant="body">You are clocked in.</AppText>
-            )}
+            <View style={styles.pills}>
+              <StatusPill label="Clocked in" tone="success" />
+              {status.on_break ? (
+                <StatusPill label="On a break" tone="warning" />
+              ) : null}
+            </View>
+            {since ? <ClockTimer since={since} /> : null}
+            <AppText variant="small">
+              Since {formatClock(entry?.clock_in_at)}
+              {entry?.visit ? ` · ${visitTitle(entry.visit)}` : ''}
+            </AppText>
+            {entry?.visit_id ? (
+              <Button
+                title="Open the visit to clock out"
+                icon={BriefcaseBusiness}
+                variant="dark"
+                onPress={() =>
+                  navigation.navigate('Visit', { visitId: entry.visit_id })
+                }
+              />
+            ) : null}
           </>
         ) : (
           <>
             <StatusPill label="Not clocked in" tone="neutral" />
             <AppText variant="title">Ready to start?</AppText>
             <AppText variant="small">
-              Clock in with a photo when you arrive at the site.
+              Open the visit when you arrive and clock in there. Clock-in opens
+              an hour before the visit starts.
             </AppText>
+            <Button
+              title="My visits"
+              icon={BriefcaseBusiness}
+              variant="outline"
+              onPress={() => navigation.navigate('Visits')}
+            />
           </>
         )}
-        <View style={styles.actions}>
-          {clockedIn ? (
-            <Button
-              title="Clock out"
-              icon={LogOut}
-              variant="dark"
-              onPress={() => startClock('out')}
-              loading={busy}
-              style={styles.action}
-            />
-          ) : (
-            <Button
-              title="Clock in"
-              icon={LogIn}
-              onPress={() => startClock('in')}
-              loading={busy}
-              style={styles.action}
-            />
-          )}
-          <Button
-            title="Leaves"
-            icon={CalendarDays}
-            variant="outline"
-            onPress={() => navigation.navigate('Leaves')}
-            style={styles.action}
-          />
-        </View>
       </Card>
 
-      <Section label="Attendance history">
+      <View style={styles.group}>
+        <ListRow
+          icon={CalendarDays}
+          label="Leave"
+          description="Your requests, and asking for time off"
+          onPress={() => navigation.navigate('Leaves')}
+        />
+      </View>
+
+      <Section label="Time worked">
         <View style={styles.range}>
           <DateField
             label="From"
@@ -360,7 +189,7 @@ export default function AttendanceScreen({ navigation }) {
           <DateField
             label="To"
             value={to}
-            onChange={setTo}
+            onChange={changeTo}
             minimumDate={from}
             maximumDate={new Date()}
             style={styles.rangeField}
@@ -370,25 +199,28 @@ export default function AttendanceScreen({ navigation }) {
     </View>
   );
 
-  let empty = null;
-  if (historyLoading) {
-    empty = <Loader label="Loading attendance…" />;
-  } else if (historyError) {
+  let empty;
+  if (loading) {
+    empty = <Loader label="Loading your time…" />;
+  } else if (error) {
     empty = (
       <EmptyState
         icon={Clock}
-        title="Couldn’t load attendance"
-        message={historyError}
+        title="Couldn’t load your time"
+        message={error}
         actionLabel="Try again"
-        onAction={() => loadHistory(from, to)}
+        onAction={() => {
+          setLoading(true);
+          loadHistory();
+        }}
       />
     );
   } else {
     empty = (
       <EmptyState
         icon={Clock}
-        title="No attendance in these dates"
-        message="Days you clock in and out appear here."
+        title="No time in these dates"
+        message="Visits you clock in and out of appear here."
       />
     );
   }
@@ -396,34 +228,39 @@ export default function AttendanceScreen({ navigation }) {
   return (
     <SafeAreaView edges={TAB_EDGES} style={styles.screen}>
       <FlatList
-        data={historyLoading ? [] : history}
-        keyExtractor={(item, index) =>
-          String(item?.id ?? `${item?.clock_in}-${index}`)
-        }
+        data={loading || error ? [] : entries}
+        keyExtractor={(item, index) => String(item?.id ?? index)}
+        renderItem={({ item }) => (
+          <Card
+            onPress={
+              item.visit_id
+                ? () => navigation.navigate('Visit', { visitId: item.visit_id })
+                : undefined
+            }
+            style={styles.entry}
+          >
+            <AppText variant="caption">{formatDay(item.date)}</AppText>
+            <AppText variant="subtitle" numberOfLines={2}>
+              {item.visit ? visitTitle(item.visit) : 'Visit'}
+            </AppText>
+            {item.visit?.client?.name ? (
+              <AppText variant="small">{item.visit.client.name}</AppText>
+            ) : null}
+            <EntryTimes entry={item} />
+          </Card>
+        )}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
         ItemSeparatorComponent={Separator}
         contentContainerStyle={styles.content}
-        renderItem={({ item }) => (
-          <Card style={styles.entry}>
-            <View style={styles.entryText}>
-              <AppText variant="bodyStrong">
-                {formatDate(
-                  attendanceDate(item),
-                  'ddd D MMM YYYY',
-                  'Date not recorded',
-                )}
-              </AppText>
-              <AppText variant="small">{clockRange(item)}</AppText>
-            </View>
-            <View style={styles.hours}>
-              <AppText variant="subtitle">
-                {formatWorkedTime(item?.total_hours) || '–'}
-              </AppText>
-              <AppText variant="caption">Worked</AppText>
-            </View>
-          </Card>
-        )}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refresh}
+            tintColor={colors.foreground}
+            colors={[colors.foreground]}
+          />
+        }
       />
     </SafeAreaView>
   );
@@ -438,14 +275,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter,
     paddingBottom: space.xl,
   },
-  header: { gap: space.xl, paddingTop: space.lg, paddingBottom: space.lg },
+  header: { gap: space.lg, paddingTop: space.lg, paddingBottom: space.lg },
   statusCard: { gap: space.sm },
-  actions: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
-  action: { flex: 1 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+  group: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+  },
   range: { flexDirection: 'row', gap: space.sm },
   rangeField: { flex: 1 },
-  entry: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  entryText: { flex: 1, gap: 2 },
-  hours: { alignItems: 'flex-end' },
+  entry: { gap: space.xxs },
   separator: { height: space.sm },
 });

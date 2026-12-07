@@ -27,7 +27,7 @@ jest.mock('react-native-swipe-list-view', () => {
 });
 
 jest.mock('react-native-config', () => ({
-  API_BASE_URL: 'https://api.example.test/api/v1',
+  API_BASE_URL: 'https://api.example.test/api/v2',
 }));
 
 jest.mock('react-native-image-picker', () => ({
@@ -47,4 +47,6 @@ jest.mock('@react-native-firebase/database', () => ({
   limitToLast: jest.fn(),
   onValue: jest.fn(() => jest.fn()),
   push: jest.fn(() => Promise.resolve()),
+  set: jest.fn(() => Promise.resolve()),
+  serverTimestamp: jest.fn(() => ({ '.sv': 'timestamp' })),
 }));

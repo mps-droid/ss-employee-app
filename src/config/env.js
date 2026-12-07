@@ -14,8 +14,5 @@ const required = name => {
   return value;
 };
 
-// No trailing slash, e.g. https://node.socialsanitation.com/api/v1
+// No trailing slash, e.g. https://api.socialsanitation.com/api/v2
 export const API_BASE_URL = required('API_BASE_URL').replace(/\/+$/, '');
-
-// Requests to this host carry the session token; any other host never sees it.
-export const API_HOST = API_BASE_URL.replace(/^https?:\/\//, '').split('/')[0];

@@ -1,54 +1,40 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { apiGet, apiPut } from '../../api/client';
+import React, { useState } from 'react';
+import { Image, StyleSheet, View } from 'react-native';
+import { Camera, Images, UserRound } from '../../components/icons';
+import { api } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
-import {
-  Button,
-  EmptyState,
-  Header,
-  Loader,
-  Screen,
-  TextField,
-} from '../../components';
-import { space } from '../../theme';
+import { updateSessionUser } from '../../api/session';
+import { Button, Header, Screen, TextField } from '../../components';
+import { useUser } from '../../hooks/useSession';
+import { colors, space } from '../../theme';
 import { errorMessage, notify } from '../../utils/feedback';
+import { choosePhotos, takePhoto, toUploadFile } from '../../utils/photos';
 
+// Name, phone and photo. The email is the sign-in, so only the office changes it.
 export default function EditProfileScreen({ navigation }) {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
+  const user = useUser();
+  const [name, setName] = useState(user?.name || '');
+  const [phone, setPhone] = useState(user?.mobile || '');
+  const [photo, setPhoto] = useState(null);
   const [errors, setErrors] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const load = async () => {
-    setLoading(true);
+  const pick = async from => {
     try {
-      const response = await apiGet(endpoints.profile);
-      const profile = response.data?.data || {};
-      setName(profile?.user_profile?.name || profile?.name || '');
-      setEmail(profile?.email || '');
-      setPhone(profile?.user_profile?.mobile || profile?.mobile || '');
-      setLoadError('');
+      const assets =
+        from === 'camera' ? await takePhoto() : await choosePhotos();
+      if (assets[0]) {
+        setPhoto(assets[0]);
+      }
     } catch (e) {
-      setLoadError(errorMessage(e, 'Could not load your details.'));
-    } finally {
-      setLoading(false);
+      notify.error(e.message || 'Could not open the camera or photos.');
     }
   };
-
-  useEffect(() => {
-    load();
-  }, []);
 
   const save = async () => {
     const next = {};
     if (!name.trim()) {
       next.name = 'Enter your name.';
-    }
-    if (!phone.trim()) {
-      next.phone = 'Enter your phone number.';
     }
     setErrors(next);
     if (Object.keys(next).length || saving) {
@@ -56,10 +42,15 @@ export default function EditProfileScreen({ navigation }) {
     }
     setSaving(true);
     try {
-      await apiPut(endpoints.updateProfile, {
-        name: name.trim(),
-        mobile: phone.trim(),
+      // The profile route takes a multipart form, with the photo under "images".
+      const { data } = await api.upload(endpoints.profile, {
+        method: 'PATCH',
+        fields: { name: name.trim(), mobile: phone.trim() },
+        files: photo ? [toUploadFile(photo, 'profile')] : [],
       });
+      if (data) {
+        await updateSessionUser(data);
+      }
       notify.success('Profile saved');
       navigation.goBack();
     } catch (e) {
@@ -69,21 +60,44 @@ export default function EditProfileScreen({ navigation }) {
     }
   };
 
-  let body;
-  if (loading) {
-    body = <Loader fill label="Loading your details…" />;
-  } else if (loadError) {
-    body = (
-      <EmptyState
-        title="Couldn’t load your details"
-        message={loadError}
-        actionLabel="Try again"
-        onAction={load}
-      />
-    );
-  } else {
-    body = (
+  const shownPhoto = photo?.uri || user?.image_url;
+
+  return (
+    <Screen
+      keyboard
+      header={<Header title="Edit profile" />}
+      footer={<Button title="Save changes" onPress={save} loading={saving} />}
+    >
       <View style={styles.form}>
+        <View style={styles.photoRow}>
+          {shownPhoto ? (
+            <Image
+              source={{ uri: shownPhoto }}
+              style={styles.avatar}
+              accessibilityLabel="Your photo"
+            />
+          ) : (
+            <View style={[styles.avatar, styles.avatarEmpty]}>
+              <UserRound size={28} color={colors.mutedForeground} />
+            </View>
+          )}
+          <View style={styles.photoButtons}>
+            <Button
+              title="Take photo"
+              icon={Camera}
+              variant="outline"
+              size="sm"
+              onPress={() => pick('camera')}
+            />
+            <Button
+              title="Choose photo"
+              icon={Images}
+              variant="outline"
+              size="sm"
+              onPress={() => pick('library')}
+            />
+          </View>
+        </View>
         <TextField
           label="Name"
           value={name}
@@ -98,41 +112,32 @@ export default function EditProfileScreen({ navigation }) {
         />
         <TextField
           label="Email"
-          value={email}
+          value={user?.email || ''}
           editable={false}
-          hint="Ask your supervisor if your email needs to change."
+          hint="Ask the office if your email needs to change."
         />
         <TextField
           label="Phone number"
           value={phone}
-          onChangeText={value => {
-            setPhone(value);
-            setErrors(e => ({ ...e, phone: undefined }));
-          }}
-          error={errors.phone}
+          onChangeText={setPhone}
           keyboardType="phone-pad"
           autoComplete="tel"
           textContentType="telephoneNumber"
         />
       </View>
-    );
-  }
-
-  return (
-    <Screen
-      keyboard={!loading && !loadError}
-      header={<Header title="Edit profile" />}
-      footer={
-        !loading && !loadError ? (
-          <Button title="Save changes" onPress={save} loading={saving} />
-        ) : null
-      }
-    >
-      {body}
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   form: { gap: space.lg },
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  photoButtons: { flex: 1, gap: space.xs },
+  avatar: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.muted,
+  },
+  avatarEmpty: { alignItems: 'center', justifyContent: 'center' },
 });

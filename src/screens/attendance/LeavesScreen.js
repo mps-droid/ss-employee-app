@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { CalendarDays, CalendarPlus } from '../../components/icons';
-import { apiGet, extractList, isEmptyListError } from '../../api/client';
+import { api, readItems } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
 import {
   AppText,
@@ -16,14 +16,43 @@ import {
 } from '../../components';
 import { leaveStatusDisplay } from '../../constants/statuses';
 import { colors, space } from '../../theme';
-import { formatDate } from '../../utils/date';
+import { addDays, formatCalendarDay } from '../../utils/date';
 import { errorMessage } from '../../utils/feedback';
 
-const leaveDates = leave => {
-  const start = leave?.start_date || leave?.leave_date;
-  const end = leave?.end_date;
-  const first = formatDate(start, 'D MMM YYYY');
-  const last = formatDate(end, 'D MMM YYYY');
+// The server keeps one row per day of leave. Days in a row with the same reason and status
+// read as one request: "11/20/2026 – 11/22/2026".
+const dayOf = leave => String(leave?.leave_date || '').slice(0, 10);
+
+export const groupLeave = rows => {
+  const sorted = [...rows].sort((a, b) => dayOf(b).localeCompare(dayOf(a)));
+  const groups = [];
+  sorted.forEach(row => {
+    const last = groups[groups.length - 1];
+    if (
+      last &&
+      last.reason === (row.leave_reason || '') &&
+      last.status === row.leave_status &&
+      addDays(dayOf(row), 1) === last.first
+    ) {
+      last.first = dayOf(row);
+      last.ids.push(row.id);
+      return;
+    }
+    groups.push({
+      key: String(row.id ?? dayOf(row)),
+      ids: [row.id],
+      first: dayOf(row),
+      last: dayOf(row),
+      reason: row.leave_reason || '',
+      status: row.leave_status,
+    });
+  });
+  return groups;
+};
+
+const leaveDates = group => {
+  const first = formatCalendarDay(group.first);
+  const last = formatCalendarDay(group.last);
   return last && last !== first ? `${first} – ${last}` : first;
 };
 
@@ -34,14 +63,11 @@ export default function LeavesScreen({ navigation }) {
 
   const load = useCallback(async () => {
     try {
-      const response = await apiGet(endpoints.leaves);
-      setLeaves(extractList(response.data?.data));
+      const { data } = await api.get(endpoints.leaveRequests);
+      setLeaves(groupLeave(readItems(data)));
       setError('');
     } catch (e) {
-      if (isEmptyListError(e)) {
-        setLeaves([]);
-        setError('');
-      } else {
+      if (!e?.sessionEnded) {
         setError(errorMessage(e, 'Could not load your leave requests.'));
       }
     } finally {
@@ -67,7 +93,10 @@ export default function LeavesScreen({ navigation }) {
         title="Couldn’t load your leave"
         message={error}
         actionLabel="Try again"
-        onAction={load}
+        onAction={() => {
+          setLoading(true);
+          load();
+        }}
       />
     );
   } else {
@@ -83,24 +112,24 @@ export default function LeavesScreen({ navigation }) {
   return (
     <Screen
       padded={false}
-      header={<Header title="Leaves" />}
+      header={<Header title="Leave" />}
       footer={
         <Button title="Apply for leave" icon={CalendarPlus} onPress={apply} />
       }
     >
       <FlatList
         data={loading ? [] : leaves}
-        keyExtractor={(item, index) => String(item?.id ?? index)}
+        keyExtractor={item => item.key}
         ListEmptyComponent={empty}
         ItemSeparatorComponent={Separator}
         contentContainerStyle={styles.content}
         renderItem={({ item }) => {
-          const status = leaveStatusDisplay(item?.leave_status);
+          const status = leaveStatusDisplay(item.status);
           return (
             <Card style={styles.card}>
               <StatusPill label={status.label} tone={status.tone} />
               <AppText variant="subtitle">
-                {item?.leave_reason || 'No reason given'}
+                {item.reason || 'No reason given'}
               </AppText>
               <View style={styles.inline}>
                 <CalendarDays size={15} color={colors.mutedForeground} />

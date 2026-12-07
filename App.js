@@ -8,7 +8,7 @@ import {
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
-import { getAuthHeaders } from './src/api/client';
+import { refreshProfile } from './src/api/account';
 import { toastConfig } from './src/components';
 import RootNavigator from './src/navigation/RootNavigator';
 import { navigationRef } from './src/navigation/navigationRef';
@@ -46,10 +46,11 @@ export default function App() {
       previousHandler?.(error, isFatal);
     });
 
-    // Coming back to the app checks the session, so an expired one goes to Login.
+    // Coming back to the app reads the profile again: an ended session goes to Login, and
+    // roles the office changed show at once.
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
-        getAuthHeaders().catch(() => {});
+        refreshProfile().catch(() => {});
       }
     });
     return () => subscription.remove();
