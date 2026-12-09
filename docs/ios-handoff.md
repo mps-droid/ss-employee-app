@@ -71,8 +71,8 @@ open SocialSanitationEmployee.xcworkspace
 
 ## Version and build number
 
-- The iOS version is still the inherited **8.0.1 (build 1)**. The App Store won't accept a version lower than the one already live, so it can't simply follow Android's 1.1.0.
-- Check the latest version and build in App Store Connect, then **ask the owner** which to use, such as 8.1.0 (1). The mismatch with Android is BRD-04.
+- App Store Connect shows two numbers for the release that was live in December 2026: the App Store version is named **2.5**, but its build calls itself **8.0.1 (1)**. Apple may compare a new upload with either, so a new version has to be above both.
+- **8.1.0 (1)** was uploaded on 9 December 2026. Another upload of 8.1.0 needs a higher build number, and once 8.1.0 is live, the next version has to be higher. The mismatch with Android is BRD-04.
 - Set the numbers in Xcode under target › General › Identity. They're stored as `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.pbxproj`.
 
 ## Upload
@@ -81,16 +81,19 @@ open SocialSanitationEmployee.xcworkspace
 2. In the Organizer, choose **Distribute App › App Store Connect › Upload**.
 3. Test through TestFlight (internal testing), then submit for review in App Store Connect.
 
+From the terminal instead: `xcodebuild … -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates archive`, then `xcodebuild -exportArchive … -allowProvisioningUpdates` with export options whose `method` is `app-store-connect` and `destination` is `upload`. The Mac's Xcode account signs it.
+
 ## App Review watch-outs
 
 - **Sign-in:** the app is staff-only and needs a login. App Review needs a demo account in App Review Information. Ask the owner for one.
-- **Privacy policy:** App Store Connect needs a privacy policy URL, and the app needs a link to it (STR-05). The owner still has to provide the URL.
+- **Privacy policy:** https://socialsanitation.com/privacy-policy. Profile › Privacy policy opens it (STR-05), and App Store Connect needs the same URL.
 - **App Privacy answers:**
   - Collected: name, email, phone, precise location when clocking in and out, photos, and the user ID linked to the account.
   - No tracking and no ads.
 - **Account deletion:** it exists under Profile › Delete account (Guideline 5.1.1(v)).
 - **Chat:** the group chat list never loads, because the backend doesn't answer `GET /firebase/myGroups` for a signed-in user (BUG-20). A reviewer may hit it, so tell the owner before submitting.
-- **Home-screen name:** "Social Sanitation Employee" gets cut short under the icon (BRD-10). If the owner picks a short name, such as "SS Employee", set `CFBundleDisplayName`.
+- **Home-screen name:** `CFBundleDisplayName` is "SS Employee", which fits under the icon (BRD-10). The store listing keeps the full name.
+- **Purpose strings:** keep `NSLocationAlwaysAndWhenInUseUsageDescription` and `NSPhotoLibraryAddUsageDescription`. The location and photo libraries' code refers to those permissions, and Apple flags a build without them. Never add `NSLocationAlwaysUsageDescription`: with it, the location library asks for "always" access.
 - **`NSLocalNetworkUsageDescription`:** it's only for reaching Metro in debug builds and can stay.
 
 ## Audit findings that involve iOS

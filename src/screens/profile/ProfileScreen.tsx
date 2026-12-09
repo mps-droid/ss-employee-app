@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import {
   Alert,
   Image,
+  Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CommonActions, useFocusEffect } from '@react-navigation/native';
 import {
   BriefcaseBusiness,
+  FileText,
   Info,
   Lock,
   LogOut,
@@ -37,6 +39,9 @@ import { useUser } from '../../hooks/useSession';
 import type { TabScreenProps } from '../../navigation/types';
 import { colors, layout, radius, space } from '../../theme';
 import { errorMessage, logError, notify } from '../../utils/feedback';
+
+// Apple asks for the privacy policy to be reachable from inside the app.
+const PRIVACY_POLICY_URL = 'https://socialsanitation.com/privacy-policy';
 
 interface DetailRowProps {
   icon: LucideIcon;
@@ -173,6 +178,16 @@ export default function ProfileScreen({
               icon={Info}
               label="About Social Sanitation"
               onPress={() => navigation.navigate('About')}
+            />
+            <View style={styles.divider} />
+            <ListRow
+              icon={FileText}
+              label="Privacy policy"
+              onPress={() =>
+                Linking.openURL(PRIVACY_POLICY_URL).catch(() =>
+                  notify.error('Could not open the privacy policy.'),
+                )
+              }
             />
             <View style={styles.divider} />
             <ListRow

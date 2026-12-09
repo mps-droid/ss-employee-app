@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Social Sanitation Employee</string>
+	<string>SS Employee</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -41,8 +41,12 @@
 	<string>Social Sanitation Employee uses the local network to load the development app from your computer.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Social Sanitation Employee records your location when you clock in and clock out.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Social Sanitation Employee records your location when you clock in and clock out.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Social Sanitation Employee lets you choose attendance and job photos from your library.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Social Sanitation Employee saves photos to your library only when you ask it to.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIAppFonts</key>
