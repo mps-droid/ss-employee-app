@@ -109,7 +109,8 @@ open SocialSanitationEmployee.xcworkspace
 ## Useful facts about the code
 
 - `android/app/build.gradle` sends the C++ build to `%USERPROFILE%\.cxx` on Windows only, because of Windows' 260-character path limit. It doesn't affect the Mac.
-- Import icons only from `src/components/icons.js`. Each icon there comes from its own Lucide file; importing from `lucide-react-native` itself bundles all ~1,900 icons.
+- Import icons, and the `LucideIcon` type, only from `src/components/icons.ts`. Each icon there comes from its own Lucide file; importing icons from `lucide-react-native` itself bundles all ~1,900 of them.
 - The theme in `src/theme` follows the client's website: colours, Manrope and Sora, near-square corners. Screens use the shared components in `src/components` and have no colours of their own.
-- The API base URL comes from `API_BASE_URL` in `.env`, through react-native-config and `src/config/env.js`. Some list endpoints answer an empty list with a "No … found" error, which `isEmptyListError` in `src/api/client.js` handles.
-- Checks: `npm test` (22 tests), `npm run lint` and `npx prettier --check .`.
+- The API base URL comes from `API_BASE_URL` in `.env`, through react-native-config and `src/config/env.ts`. API v2 answers every request in one envelope, `{ success, status, message, data }`, which `src/api/client.ts` unwraps; lists come as `data.items`.
+- The app is strict TypeScript. What the server answers is typed in `src/types`, from ss-backend's v2 mappers, and every route and its params are in `src/navigation/types.ts`. Only `index.js` and the tools' config files (Babel, Metro, Jest, ESLint, Prettier) are JavaScript, as in React Native's own template: the native builds look for `index.js`.
+- Checks: `npm test` (55 tests), `npm run typecheck`, `npm run lint` and `npx prettier --check .`.
